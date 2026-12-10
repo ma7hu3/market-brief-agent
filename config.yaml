@@ -1,0 +1,51 @@
+# Settings for the daily brief. Secrets (API keys, passwords) are NOT stored here;
+# they come from GitHub Secrets / environment variables. See SETUP.md.
+
+timezone: Asia/Singapore
+
+models:
+  research: claude-haiku-5-5        # cheap: runs the web searches and takes notes
+  synthesis: claude-sonnet-5-5      # writes the final brief from the notes
+  web_search_tool: web_search_20250305
+  research_max_tokens: 16000        # room for thinking + notes per research call (4000 was too small)
+  research_effort: low              # research only gathers facts; the synthesis model does the thinking
+
+budget:
+  max_searches_per_run: 24          # hard cap; each search costs US$0.01
+  macro_searches: 4
+  radar_searches: 4
+  max_tickers: 25                   # holdings first (largest first), then watchlist
+  max_radar_names: 3
+
+# US$ per million tokens, only used to report the cost of each run. Update if prices change.
+pricing:
+  claude-haiku-5-5: {input: 0.10, output: 0.50, input_over_100k: 0.50, output_over_100k: 2.50}
+  claude-sonnet-5-5: {input: 2.00, output: 10.00}
+  web_search_per_1000: 10.00
+
+moomoo:
+  base_url: https://webapi.moomoo.com
+  # Watchlist groups to read. "All" covers every stock in your watchlist.
+  # Run `python -m brief doctor` to see your group names if you want something narrower.
+  watchlist_groups: [All]
+
+# Where the "Day" change comes from:
+#   yahoo  - latest close vs the previous close from Yahoo (says "since <date>" if Yahoo missed a day)
+#   moomoo - moomoo's own "today's P/L" for each position (falls back to Yahoo if moomoo has none)
+# Each run logs both side by side ("Day change check"); switch to moomoo once it matches your app.
+day_change_source: yahoo
+
+# Holdings that ride on the same trend. Each theme gets one card in the brief: the overall
+# trend today plus how each stock in it is affected. Add more as name: [codes].
+themes:
+  AI spending: [US.NVDA, US.MSFT]   # example: replace with your own holdings
+
+scoring:
+  benchmark: VOO                   # default benchmark for scoring flags
+  benchmark_by_market:              # local benchmarks for non-US stocks
+    HK: 2800.HK                     # Tracker Fund (Hang Seng)
+    SG: ES3.SI                      # SPDR STI ETF
+  horizons_days: [30, 90]
+
+# Used only if moomoo can't be reached, so the email still goes out (with a warning).
+fallback_tickers: [US.VOO]

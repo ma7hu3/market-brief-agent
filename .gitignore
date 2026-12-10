@@ -1,0 +1,13 @@
+# Secrets: never commit
+keys/
+*.pem
+.env
+
+# Local previews
+data/preview*.html
+data/preview-notes.json
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
