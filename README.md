@@ -6,7 +6,7 @@ Singapore time. Every directional call it makes is logged and later scored again
 can tell whether its judgement is worth anything.
 
 **Stack:** Python · Claude API (Haiku 5.5 for research with web search, Sonnet 5.5 for analysis) ·
-moomoo OpenAPI (Ed25519-signed, read-only) · Yahoo Finance · GitHub Actions · Gmail SMTP · pytest (67 tests)
+moomoo OpenAPI (Ed25519-signed, read-only) · Yahoo Finance · GitHub Actions · Gmail SMTP · pytest (74 tests)
 
 ## What the email contains
 
@@ -17,6 +17,7 @@ moomoo OpenAPI (Ed25519-signed, read-only) · Yahoo Finance · GitHub Actions ·
 - **Positions and trends:** shares, average price paid, day change and P/L; 1-month and 1-year change
   against the market, distance from the 200-day average and 52-week high, and unusual moves.
 - **Watchlist, global markets, trending stocks**, all with numbered source links.
+- **Needs your review:** any claim a second model couldn't match to the research, listed at the top and marked on its card.
 
 ## Design decisions
 
@@ -26,6 +27,7 @@ moomoo OpenAPI (Ed25519-signed, read-only) · Yahoo Finance · GitHub Actions ·
 | **Graded against the market** | LLM analysis sounds equally confident whether it's right or wrong. A ledger measures each signal type's hit rate and excess return against VOO (or local index ETFs for HK/SG) at 30 and 90 days. |
 | **Two-model pipeline** | Haiku runs the web searches and takes notes; Sonnet writes the analysis from those notes only. |
 | **Structured output** | Sonnet submits the brief through a `submit_brief` tool with a strict JSON schema, so required sections can't be skipped. The email and the ledger are both built from that data. |
+| **Evaluation gate before sending** | A free check first looks for every figure in the brief inside the research it was written from. Then a second Sonnet call checks each item's claims against that same research and returns a verdict per item through a strict tool schema. Anything unsupported is marked on its card and listed under "Needs your review", and a "thesis broken" call is always escalated to me rather than stated as fact. If the review itself fails, the email still goes out, with a warning that it is unverified. In its first live test it caught a view attributed to a named economist that the research notes didn't support. |
 | **Grounding and citations** | The analysis may only use the research notes; every point carries source IDs, invalid ones are dropped, and holdings it skips are added back. |
 | **Read-only by construction** | The moomoo client has no order methods and the key has no trading permission. |
 | **Fails loudly** | If moomoo or price data is down, the brief still goes out with a warning; if research is cut short, the email says so; if generation fails, a failure email is sent instead of silence. |
@@ -52,7 +54,9 @@ flowchart LR
     G[Yahoo Finance prices] --> T[Trends<br/>vs market · 200-day avg · 52w high]
     C --> D[Synthesis: Sonnet<br/>strict tool schema → JSON brief]
     T --> D
-    D --> E[HTML email<br/>Gmail SMTP]
+    D --> R[Review: number check + Sonnet<br/>unsupported claims escalated]
+    C -.research notes.-> R
+    R --> E[HTML email<br/>Gmail SMTP]
     D --> F[Ledger CSV<br/>flags + prices]
     G --> H[Scoring<br/>30/90-day excess return]
     F --> H --> E
@@ -77,7 +81,7 @@ and the brief is best read as a news digest. That's a valid finding too.*
 
 ## Cost
 
-About **US$0.34 per run**: roughly US$0.22 for ~22 web searches plus about US$0.12 in tokens. Each run
+About **US$0.35–0.40 per run**, including the review: roughly US$0.21 for ~21 web searches, the rest in tokens. Each run
 logs its tokens, searches and cost. GitHub Actions use is about 3 minutes a run, inside the free allowance.
 
 ## Limitations
@@ -105,6 +109,7 @@ python -m brief run --dry-run # build the email to data/preview.html without sen
 brief/
   moomoo_client.py   signed read-only API client (Ed25519 / RSA)
   research.py        prompts, web-search research calls, structured synthesis, cost tracking
+  review.py          evaluation gate: number check, claim-by-claim review, escalation
   trends.py          price-trend measures (vs market, 200-day average, 52-week high, unusual moves)
   emailer.py         HTML/text rendering (dark theme, phone-width tables) and Gmail sending
   ledger.py          flag logging and benchmark scoring

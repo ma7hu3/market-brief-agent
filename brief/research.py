@@ -385,32 +385,7 @@ def gather(client, cfg: dict, holdings, watchlist: list[dict], theses: dict, tod
 def synthesize(client, cfg: dict, holdings, watchlist: list[dict], theses: dict, notes: dict,
                sources: Sources, usage: UsageLog, today: date, weekly: bool,
                trends: dict | None = None) -> dict:
-    from .trends import prompt_line
-
-    def fmt(v, suffix=""):
-        return "n/a" if v is None else f"{v:,.2f}{suffix}"
-
-    trends = trends or {}
-
-    def cost_text(h):
-        from .emailer import avg_price_paid
-        avg = avg_price_paid(h)
-        if avg is not None and avg <= 0.005:
-            return "no cost basis (e.g. shares received free; a tiny position)"
-        return f"{fmt(avg)} {h.currency}"
-
-    h_lines = "\n".join(
-        f"{h.code} | {h.name} | {theses.get(h.code, 'NO THESIS RECORDED')} | "
-        f"{cost_text(h)} | {fmt(h.pl_ratio, '%')} | "
-        f"{prompt_line(trends[h.code]) if h.code in trends else 'no price data'}" for h in holdings) or "(none)"
-    w_lines = "\n".join(f"{w['code']} | {w.get('name', '')}" for w in watchlist) or "(none)"
-    prompt = SYNTH_PROMPT.format(
-        today=today.strftime("%A %d %B %Y"),
-        edition="WEEKLY (Monday: weekend recap + week ahead)" if weekly else "DAILY",
-        holdings=h_lines, watchlist=w_lines, themes=theme_lines(cfg),
-        portfolio_notes=notes["portfolio"], macro_notes=notes["macro"], radar_notes=notes["radar"],
-        sources=sources.render(), max_macro=5, max_radar=int(cfg["budget"].get("max_radar_names", 3)),
-        weekly_note=" Fill week_ahead from the notes." if weekly else " Leave week_ahead empty.")
+    prompt = synth_prompt(cfg, holdings, watchlist, theses, notes, sources, today, weekly, trends)
     model = cfg["models"]["synthesis"]
     # Current models (Sonnet 5.5, Opus 5.5, ...) reject a forced tool_choice ("tool"/"any") with a 400,
     # so ask for the tool call in the prompt and nudge once if the model answers in plain text.
@@ -438,6 +413,39 @@ def synthesize(client, cfg: dict, holdings, watchlist: list[dict], theses: dict,
                      {"role": "user", "content": "Submit the brief now by calling the submit_brief tool. "
                                                  "Do not reply with text."}]
     raise RuntimeError(f"Synthesis returned no brief (stop_reason={resp.stop_reason})")
+
+
+def synth_prompt(cfg: dict, holdings, watchlist: list[dict], theses: dict, notes: dict, sources: Sources,
+                 today: date, weekly: bool, trends: dict | None = None) -> str:
+    """Everything the brief is written from: holdings data, price trends, research notes and sources.
+    The review step checks the brief against exactly this text."""
+    from .trends import prompt_line
+
+    def fmt(v, suffix=""):
+        return "n/a" if v is None else f"{v:,.2f}{suffix}"
+
+    trends = trends or {}
+
+    def cost_text(h):
+        from .emailer import avg_price_paid
+        avg = avg_price_paid(h)
+        if avg is not None and avg <= 0.005:
+            return "no cost basis (e.g. shares received free; a tiny position)"
+        return f"{fmt(avg)} {h.currency}"
+
+    h_lines = "\n".join(
+        f"{h.code} | {h.name} | {theses.get(h.code, 'NO THESIS RECORDED')} | "
+        f"{cost_text(h)} | {fmt(h.pl_ratio, '%')} | "
+        f"{prompt_line(trends[h.code]) if h.code in trends else 'no price data'}" for h in holdings) or "(none)"
+    w_lines = "\n".join(f"{w['code']} | {w.get('name', '')}" for w in watchlist) or "(none)"
+    prompt = SYNTH_PROMPT.format(
+        today=today.strftime("%A %d %B %Y"),
+        edition="WEEKLY (Monday: weekend recap + week ahead)" if weekly else "DAILY",
+        holdings=h_lines, watchlist=w_lines, themes=theme_lines(cfg),
+        portfolio_notes=notes["portfolio"], macro_notes=notes["macro"], radar_notes=notes["radar"],
+        sources=sources.render(), max_macro=5, max_radar=int(cfg["budget"].get("max_radar_names", 3)),
+        weekly_note=" Fill week_ahead from the notes." if weekly else " Leave week_ahead empty.")
+    return prompt
 
 
 def clean_brief(brief: dict, holdings, sources: Sources, cfg: dict) -> dict:

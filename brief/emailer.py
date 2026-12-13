@@ -365,6 +365,30 @@ _DOC_OPEN = (
 _DOC_CLOSE = '</div></div></body></html>'
 
 
+def _review_note(item: dict) -> str:
+    """The reviewer's note on a card whose claims weren't fully supported by the research."""
+    if not item.get("review_issue"):
+        return ""
+    return (f'<p style="{P}{_bg(_tint(WARN, 0.10))}border-radius:6px;padding:6px 10px;margin-top:8px;">'
+            f'<span style="color:{WARN};font-weight:600;">&#9888; Needs your review:</span> '
+            f'{escape(item["review_issue"])}</p>')
+
+
+def _review_html(brief: dict, lab) -> str:
+    """Escalations: claims the quality check couldn't confirm, and calls that are the reader's to make."""
+    items = brief.get("escalations") or []
+    if not items:
+        return ""
+    lis = "".join(f'<li style="{P}margin:6px 0;"><b style="color:{INK};">'
+                  f'{escape(lab(e["code"]) if e.get("code") else e["label"])}</b>: {escape(e["reason"])}</li>'
+                  for e in items)
+    return (f'<h2 style="{H2}color:{WARN};">&#9888; Needs your review</h2>'
+            f'<div style="{_bg(_tint(WARN, 0.06))}border:1px solid {_tint(WARN, 0.35)};border-radius:10px;'
+            f'padding:6px 12px 6px 4px;"><ul style="margin:4px 0;padding-left:22px;">{lis}</ul>'
+            f'<p style="{SMALL}margin:2px 0 4px 18px;">Checked against the research the brief was written from. '
+            f'Verify these before relying on them.</p></div>')
+
+
 def _glance_html(brief: dict, holdings: list, trends: dict, day_source: str) -> str:
     """Top strip: day change and overall P/L per currency, then a one-line count of what needs a look."""
     _, totals = positions_summary(holdings, trends, day_source)
@@ -405,6 +429,8 @@ def _glance_html(brief: dict, holdings: list, trends: dict, day_source: str) -> 
             chips.append(f'<span style="color:{color};">{icon} {counts[status]} {word}</span>')
     if unusual:
         chips.append(f'<span style="color:{WARN};">&#9889; {unusual} unusual move{"s" if unusual > 1 else ""}</span>')
+    if brief.get("escalations"):
+        chips.append(f'<span style="color:{WARN};">&#9888; {len(brief["escalations"])} to review</span>')
     if not chips:
         chips.append(f'<span style="color:{INK_2};">&#9679; No thesis flags today</span>')
     out.append(f'<p style="{FONT}font-size:13px;font-weight:600;margin:10px 0 0;">'
@@ -427,6 +453,8 @@ def render_html(brief: dict, sources: dict, holdings: list, meta: dict, names: d
         out.append(f'<p style="{P}{_bg(_tint(WARN, 0.10))}border:1px solid {_tint(WARN, 0.35)};border-radius:8px;'
                    f'padding:8px 12px;"><span style="color:{WARN};">&#9888;</span> {escape(w)}</p>')
 
+    out.append(_review_html(brief, lab))
+
     # Holdings
     out.append(f'<h2 style="{H2}">Your holdings</h2>')
     items = sorted(brief.get("holdings", []), key=lambda h: STATUS_ORDER.index(h.get("status", "NO_CHANGE")))
@@ -441,7 +469,7 @@ def render_html(brief: dict, sources: dict, holdings: list, meta: dict, names: d
         body = (f'<p style="{P}">{escape(h.get("what_happened", ""))}{_cites(h.get("source_ids"), sources)}</p>'
                 + _field("Why it matters", h.get("why_it_matters"))
                 + _field("What to check", h.get("what_to_check"))
-                + _field("Priced in already", h.get("priced_in")))
+                + _field("Priced in already", h.get("priced_in")) + _review_note(h))
         # Cards show only the day change; overall P/L lives in the positions table.
         dc = day_change(hold, (meta.get("trends") or {}).get(h["code"]), day_source) if hold else None
         if dc:
@@ -468,7 +496,8 @@ def render_html(brief: dict, sources: dict, holdings: list, meta: dict, names: d
                               f'{escape(e.get("effect", ""))}</li>'
                               for e in t.get("effects") or [])
             body = (f'<p style="{P}">{escape(t.get("overall", ""))}{_cites(t.get("source_ids"), sources)}</p>'
-                    + (f'<ul style="margin:4px 0;padding-left:18px;">{effects}</ul>' if effects else ""))
+                    + (f'<ul style="margin:4px 0;padding-left:18px;">{effects}</ul>' if effects else "")
+                    + _review_note(t))
             out.append(_card(t.get("name", "Theme"), _pill(label, icon, color), body, color))
 
     out.append(_positions_html(holdings, lab, meta.get("trends"), day_source))
@@ -480,14 +509,15 @@ def render_html(brief: dict, sources: dict, holdings: list, meta: dict, names: d
         for w in brief["watchlist"]:
             label, icon, color = SIGNAL_STYLE.get(w.get("signal"), SIGNAL_STYLE["INFO"])
             body = (f'<p style="{P}">{escape(w.get("what_happened", ""))}{_cites(w.get("source_ids"), sources)}</p>'
-                    + _field("What to check", w.get("what_to_check")))
+                    + _field("What to check", w.get("what_to_check")) + _review_note(w))
             out.append(_card(lab(w["code"]), _pill(label, icon, color), body, color))
 
     # Macro
     if brief.get("macro"):
         out.append(f'<h2 style="{H2}">Global markets</h2><ul style="margin:0;padding-left:18px;">')
         for m in brief["macro"]:
-            out.append(f'<li style="{P}">{escape(m.get("point", ""))}{_cites(m.get("source_ids"), sources)}</li>')
+            out.append(f'<li style="{P}">{escape(m.get("point", ""))}{_cites(m.get("source_ids"), sources)}'
+                       f'{_review_note(m)}</li>')
         out.append("</ul>")
 
     # Week ahead
@@ -510,7 +540,7 @@ def render_html(brief: dict, sources: dict, holdings: list, meta: dict, names: d
             title = f"{r['name']} ({display(r['code'])})" if r.get("name") else display(r["code"])
             body = (f'<p style="{P}">{escape(r.get("why_trending", ""))}{_cites(r.get("source_ids"), sources)}</p>'
                     + _field("Already moved", r.get("already_moved"))
-                    + _field("Caution", r.get("caution")))
+                    + _field("Caution", r.get("caution")) + _review_note(r))
             out.append(_card(title, _pill(money, "&#9679;", INK_2), body, MUTED))
 
     # Scorecard
@@ -544,7 +574,11 @@ def render_html(brief: dict, sources: dict, holdings: list, meta: dict, names: d
 def render_text(brief: dict, holdings: list | None = None, names: dict | None = None,
                 trends: dict | None = None, day_source: str = "yahoo") -> str:
     lab = _namer(holdings, names)
-    lines = [brief.get("headline", ""), "", "HOLDINGS"]
+    lines = [brief.get("headline", "")]
+    if brief.get("escalations"):
+        lines += ["", "NEEDS YOUR REVIEW"] + [
+            f"- {lab(e['code']) if e.get('code') else e['label']}: {e['reason']}" for e in brief["escalations"]]
+    lines += ["", "HOLDINGS"]
     for h in brief.get("holdings", []):
         lines.append(f"- {lab(h['code'])} [{h.get('status')}]: {h.get('what_happened', '')}")
         if h.get("what_to_check"):

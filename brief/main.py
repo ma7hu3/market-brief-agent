@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import ledger, research, trends
+from . import ledger, research, review, trends
 from .config import ROOT, load_config, load_theses, secret
 from .emailer import day_change, render_html, render_text, send
 from .moomoo_client import Holding, MoomooClient, generate_ed25519_keypair
@@ -130,6 +130,11 @@ def cmd_run(args, client=None, provider=None) -> int:
                             f"incomplete. Raise models.research_max_tokens in config.yaml if this keeps happening.")
         brief = research.synthesize(client, cfg, holdings, watchlist, theses, notes, sources, usage, today, weekly,
                                     trends=trend_data)
+        # Evaluation gate: check every claim against what the brief was written from; escalate the doubtful.
+        corpus = research.synth_prompt(cfg, holdings, watchlist, theses, notes, sources, today, weekly, trend_data)
+        review_warning = review.run(client, cfg, brief, corpus, usage)
+        if review_warning:
+            warnings.append(review_warning)
     except Exception as e:
         log.exception("Brief generation failed")
         if not args.dry_run:

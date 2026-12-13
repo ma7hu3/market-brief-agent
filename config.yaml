@@ -9,6 +9,7 @@ models:
   web_search_tool: web_search_20250305
   research_max_tokens: 16000        # room for thinking + notes per research call (4000 was too small)
   research_effort: low              # research only gathers facts; the synthesis model does the thinking
+  review: claude-sonnet-5-5         # checks each claim against the research before the brief is sent
 
 budget:
   max_searches_per_run: 24          # hard cap; each search costs US$0.01

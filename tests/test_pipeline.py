@@ -36,6 +36,15 @@ BRIEF = {
 }
 
 
+def is_review(kw) -> bool:
+    return any(t.get("name") == "submit_review" for t in kw.get("tools") or [])
+
+
+def fake_client():
+    m = FakeMessages()
+    return SimpleNamespace(messages=m)
+
+
 def is_synthesis(kw) -> bool:
     return any(t.get("name") == "submit_brief" for t in kw.get("tools") or [])
 
@@ -73,6 +82,10 @@ class FakeMessages:
         self.calls.append(kw)
         if is_synthesis(kw):
             return brief_call()
+        if is_review(kw):
+            return SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="submit_review",
+                                                            input={"checks": []})],
+                                   usage=usage(), stop_reason="tool_use")
         n = len(self.calls)
         if n == 1:  # first research call pauses once, to exercise continuation
             return SimpleNamespace(content=[text("NVDA cut guidance.", ["https://a.com/1"])],
@@ -100,7 +113,7 @@ def test_dry_run_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(brief_main, "MoomooClient", FakeMoomoo)
     monkeypatch.setattr(brief_main, "DATA", tmp_path)
     monkeypatch.setattr(brief_main, "load_theses", lambda: {})  # independent of the real theses.yaml
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     out = tmp_path / "preview.html"
     args = SimpleNamespace(mode="weekly", dry_run=True, out=str(out))
 
@@ -121,7 +134,7 @@ def test_dry_run_end_to_end(tmp_path, monkeypatch):
     assert not (tmp_path / "ledger.csv").exists()  # dry runs never write the ledger
 
     calls = client.messages.calls
-    research_calls = [c for c in calls if not is_synthesis(c)]
+    research_calls = [c for c in calls if not is_synthesis(c) and not is_review(c)]
     assert len(research_calls) == 5  # holdings (paused once) + watchlist + macro + radar
     assert research_calls[1]["messages"][1]["role"] == "assistant"  # continuation after pause_turn
     synth_prompt = calls[-1]["messages"][0]["content"]
@@ -257,7 +270,7 @@ def test_positions_totals_by_currency_and_text_email():
 
 
 def test_non_positive_cost_is_left_out_of_totals():
-    # moomoo can report a zero or negative average cost after profits were taken (seen live).
+    # moomoo can report a zero or negative average cost after profits were taken (seen live: NVDA -0.50).
     from brief.emailer import positions_summary, render_html
     holdings = [Holding("US.NVDA", "NVIDIA", 12, -0.50, 210.0, 0.0, 2520.0, "USD", "STOCK", pl_val=2526.0),
                 Holding("US.MU", "Micron", 4, 290.25, 180.0, -38.0, 720.0, "USD", "STOCK")]
@@ -273,7 +286,7 @@ THEMES_CFG = {"AI spending": ["US.NVDA", "MU"]}
 
 def test_themes_reach_research_and_synthesis_prompts():
     from datetime import date
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     cfg = {"models": {"research": "r", "synthesis": "s"}, "themes": THEMES_CFG,
            "budget": {"max_searches_per_run": 24, "max_radar_names": 3}}
     holdings = [Holding("US.NVDA", "NVIDIA", 1, None, None, None, None, "", ""),
@@ -397,7 +410,7 @@ def test_dry_run_includes_trends_table(tmp_path, monkeypatch):
     monkeypatch.setattr(brief_main, "MoomooClient", FakeMoomoo)
     monkeypatch.setattr(brief_main, "DATA", tmp_path)
     monkeypatch.setattr(brief_main, "load_theses", lambda: {})
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     out = tmp_path / "preview.html"
     args = SimpleNamespace(mode="daily", dry_run=True, out=str(out))
     assert brief_main.cmd_run(args, client=client, provider=FakePrices({})) == 0
@@ -420,7 +433,7 @@ def test_trends_failure_does_not_stop_the_brief(tmp_path, monkeypatch):
     monkeypatch.setattr(brief_main.trends, "for_holdings", boom)
     out = tmp_path / "preview.html"
     args = SimpleNamespace(mode="daily", dry_run=True, out=str(out))
-    assert brief_main.cmd_run(args, client=SimpleNamespace(messages=FakeMessages()),
+    assert brief_main.cmd_run(args, client=fake_client(),
                               provider=FakePrices({})) == 0
     html = out.read_text(encoding="utf-8")
     assert "Price trends unavailable today" in html and ">Trends<" not in html
@@ -519,7 +532,7 @@ def test_run_logs_moomoo_and_yahoo_day_change_side_by_side(tmp_path, monkeypatch
     monkeypatch.setattr(brief_main, "load_theses", lambda: {})
     args = SimpleNamespace(mode="daily", dry_run=True, out=str(tmp_path / "p.html"))
     with caplog.at_level(logging.INFO, logger="brief"):
-        brief_main.cmd_run(args, client=SimpleNamespace(messages=FakeMessages()), provider=FakePrices({}))
+        brief_main.cmd_run(args, client=fake_client(), provider=FakePrices({}))
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Day change check")]
     assert any("US.NVDA: moomoo today_pl_val=n/a | yahoo=" in m and "email uses yahoo" in m for m in lines)
 
@@ -607,7 +620,7 @@ def test_skip_if_sent_still_runs_when_nothing_sent_yet(tmp_path, monkeypatch):
     monkeypatch.setattr(brief_main, "DATA", tmp_path)
     monkeypatch.setattr(brief_main, "load_theses", lambda: {})
     args = SimpleNamespace(mode="daily", dry_run=True, out=str(tmp_path / "p.html"), skip_if_sent=True)
-    assert brief_main.cmd_run(args, client=SimpleNamespace(messages=FakeMessages()), provider=FakePrices({})) == 0
+    assert brief_main.cmd_run(args, client=fake_client(), provider=FakePrices({})) == 0
     assert (tmp_path / "p.html").exists()
 
 
@@ -622,7 +635,7 @@ def test_research_notes_are_kept_for_checking(tmp_path, monkeypatch, caplog):
     out = tmp_path / "preview.html"
     args = SimpleNamespace(mode="daily", dry_run=True, out=str(out))
     with caplog.at_level(logging.INFO, logger="brief"):
-        brief_main.cmd_run(args, client=SimpleNamespace(messages=FakeMessages()), provider=FakePrices({}))
+        brief_main.cmd_run(args, client=fake_client(), provider=FakePrices({}))
     saved = json.loads((tmp_path / "preview-notes.json").read_text(encoding="utf-8"))
     assert set(saved["notes"]) == {"portfolio", "macro", "radar"} and "NVDA cut guidance." in saved["notes"]["portfolio"]
     assert saved["sources"]["S1"][0] == "https://a.com/1"
@@ -634,7 +647,7 @@ def test_research_calls_get_room_and_low_effort():
     # Seen live: every research call stopped at max_tokens=4000 (thinking used it up) and the holdings
     # notes came back empty. Research now gets a bigger budget and low effort, both from config.
     from datetime import date
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     cfg = {"models": {"research": "r", "synthesis": "s"},
            "budget": {"max_searches_per_run": 24, "max_radar_names": 3}}
     holdings = [Holding("US.NVDA", "NVIDIA", 1, None, None, None, None, "", "")]
@@ -643,7 +656,7 @@ def test_research_calls_get_room_and_low_effort():
         assert call["max_tokens"] >= 16000
         assert call["output_config"] == {"effort": "low"}
     cfg["models"].update(research_max_tokens=12000, research_effort="medium")
-    client2 = SimpleNamespace(messages=FakeMessages())
+    client2 = fake_client()
     research.gather(client2, cfg, holdings, [], {}, date(2026, 11, 25), False)
     assert client2.messages.calls[0]["max_tokens"] == 12000
     assert client2.messages.calls[0]["output_config"] == {"effort": "medium"}
@@ -681,7 +694,7 @@ def test_holdings_and_watchlist_researched_in_separate_calls(caplog):
     # inside one request, so the old single holdings+watchlist call was billed at the high rate.
     import logging
     from datetime import date
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     cfg = {"models": {"research": "r"}, "budget": {"max_searches_per_run": 24}}
     holdings = [Holding("US.NVDA", "NVIDIA", 1, None, None, None, None, "", "")]
     watchlist = [{"code": "US.AMD", "name": "AMD"}]
@@ -702,7 +715,7 @@ def test_holdings_and_watchlist_researched_in_separate_calls(caplog):
 
 def test_no_watchlist_means_no_watchlist_call():
     from datetime import date
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     cfg = {"models": {"research": "r"}, "budget": {"max_searches_per_run": 24}}
     research.gather(client, cfg, [Holding("US.NVDA", "NVIDIA", 1, None, None, None, None, "", "")], [], {},
                     date(2026, 11, 26), False)
@@ -714,7 +727,7 @@ def test_holdings_researched_per_market_with_their_themes():
     # Seen live: one holdings call with 8 searches peaked at 129k input tokens (5x pricing tier).
     # Per-market calls keep each request smaller; a theme goes only to the market holding its stocks.
     from datetime import date
-    client = SimpleNamespace(messages=FakeMessages())
+    client = fake_client()
     cfg = {"models": {"research": "r"}, "budget": {"max_searches_per_run": 24},
            "themes": {"AI spending": ["US.NVDA", "US.MU"]}}
     holdings = [Holding("SG.D05", "DBS", 1, None, None, None, None, "", ""),
@@ -728,3 +741,47 @@ def test_holdings_researched_per_market_with_their_themes():
     assert "US.NVDA - NVIDIA" in us and "US.MU - Micron" in us and "SG.D05" not in us
     assert "AI spending: NVDA, MU" in us
     assert sum(c["tools"][0]["max_uses"] for c in firsts) == 16
+
+
+def test_needs_your_review_section_card_note_and_chip():
+    from brief.emailer import render_html, render_text
+    holdings = [Holding("US.DELL", "Dell", 5, 400.0, 334.9, -16.0, 1674.5, "USD", "STOCK")]
+    brief = {"headline": "h",
+             "holdings": [{"code": "US.DELL", "status": "THESIS_STRENGTHENED", "what_happened": "x",
+                           "why_it_matters": "y", "review_issue": "The 12.7% profit jump is not in the notes."}],
+             "macro": [{"point": "Yields hit 4.95%.", "review_issue": "No source gives 4.95%."}],
+             "escalations": [{"ref": "holdings:US.DELL", "code": "US.DELL", "label": "US.DELL",
+                              "reason": "The 12.7% profit jump is not in the notes."},
+                             {"ref": "macro:1", "label": "Global markets #1", "reason": "No source gives 4.95%."}]}
+    html = render_html(brief, {}, holdings, {"title": "t", "warnings": [], "footer": ""})
+    top, rest = html.split("Your holdings")
+    assert "2 to review" in top  # chip in the at-a-glance strip
+    section = top.split("Needs your review")[1]
+    assert "Dell" in section and "The 12.7% profit jump is not in the notes." in section
+    assert "Global markets #1" in section
+    card = rest.split("Thesis strengthened")[1].split("Your positions")[0]
+    assert "Needs your review:" in card and "12.7%" in card
+    assert "No source gives 4.95%." in rest.split("Global markets")[1]
+    text = render_text(brief, holdings)
+    assert "NEEDS YOUR REVIEW" in text and "- Dell: The 12.7% profit jump is not in the notes." in text
+
+
+def test_no_escalations_no_review_section():
+    from brief.emailer import render_html
+    html = render_html({"headline": "h", "holdings": []}, {}, [], {"title": "t", "warnings": [], "footer": ""})
+    assert "Needs your review" not in html and "to review" not in html
+
+
+def test_full_run_reviews_the_brief(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOOMOO_APP_KEY", "x")
+    monkeypatch.setenv("MOOMOO_PRIVATE_KEY", "x")
+    monkeypatch.setattr(brief_main, "MoomooClient", FakeMoomoo)
+    monkeypatch.setattr(brief_main, "DATA", tmp_path)
+    monkeypatch.setattr(brief_main, "load_theses", lambda: {})
+    client = fake_client()
+    args = SimpleNamespace(mode="daily", dry_run=True, out=str(tmp_path / "p.html"))
+    assert brief_main.cmd_run(args, client=client, provider=FakePrices({})) == 0
+    calls = client.messages.calls
+    review_calls = [c for c in calls if is_review(c)]
+    assert len(review_calls) == 1 and "SOURCE MATERIAL" in review_calls[0]["messages"][0]["content"]
+    assert review_calls[0]["model"] == "claude-sonnet-5-5"
